@@ -1,0 +1,202 @@
+set python [lindex $argv 1]
+if {$python eq {}} {set python python3}
+if {[llength $argv]} {
+    load [lindex $argv 0] Tpdf
+    set argv {}
+}
+package require tcltest 2
+package require tpdf 0.1.0
+namespace import ::tcltest::test
+interp alias {} pdf {} ::tpdf::pdf
+
+# Build independent fixtures in a directory owned by this test process.
+set root [::tcltest::makeDirectory tpdf-[pid]]
+set here [pwd]
+set scripts [file dirname [file normalize [info script]]]
+cd $root
+file mkdir scratch
+set env(TMPDIR) [file join $root scratch]
+unset -nocomplain env(LD_PRELOAD)
+exec $python [file join $scripts fixtures.py] .
+::tcltest::testConstraint gs [expr {[auto_execok gs] ne ""}]
+::tcltest::testConstraint poppler [expr {[auto_execok pdftotext] ne "" && [auto_execok pdfinfo] ne "" && [auto_execok pdfimages] ne ""}]
+
+proc bytes {name} {
+    set f [open $name rb]
+    try {read $f} finally {close $f}
+}
+proc save {name data} {
+    set f [open $name wb]
+    try {puts -nonewline $f $data} finally {close $f}
+}
+proc errorOf {args} {
+    if {![catch {pdf {*}$args} msg opts]} {error "expected error for [lindex $args 0]"}
+    if {[string first $::root $msg]>=0} {error "exposed private path"}
+    dict get $opts -errorcode
+}
+
+test read-1 {punctuation, escaped strings, TJ, both quote operators and multiple streams} -body {
+    pdf to_text ops.pdf
+} -result "No change, (ref) A-12\nAmount €12.50\nLine (three)!\ncontinued"
+
+test read-2 {path and byte parity with mixed text, images and blanks} -body {
+    foreach f {ops.pdf mixed.pdf partial.pdf revision.pdf cmap.pdf form.pdf} {
+        if {[pdf to_text -pages $f] ne [pdf to_text -pages -data [bytes $f]]} {error $f}
+    }
+    set p [pdf to_text -pages mixed.pdf]
+    list [lmap d $p {dict get $d page}] [lmap d $p {dict get $d status}] \
+        [expr {[pdf to_text mixed.pdf] eq "\fMiddle\f"}] [pdf to_text blank.pdf]
+} -result {{1 2 3} {no_text ok no_text} 1 {}}
+
+test read-3 {unknown codes and ambiguous inline images are explicit} -body {
+    set p [pdf to_text -pages partial.pdf]
+    list [lmap d $p {dict get $d status}] [lmap d $p {dict get $d text}] \
+        [lmap d $p {llength [dict get $d warnings]}] [errorOf to_text partial.pdf] \
+        [dict get [lindex [pdf to_text -pages nomap.pdf] 0] status]
+} -result {{partial unsupported} {OK� {}} {1 1} {TPDF PARTIAL} unsupported}
+
+test read-4 {active xref revision, image skipping, form invocation and inherited resources} -body {
+    list [pdf to_text revision.pdf] [pdf to_text inline.pdf] [pdf to_text form.pdf]
+} -result [list Effective Visible "Nested\nNested"]
+
+test read-5 {mixed code lengths, escaped NUL, ligature, surrogate pair, ranges and Differences} -body {
+    list [pdf to_text cmap.pdf] [pdf to_text differences.pdf] [string length [pdf to_text long.pdf]] [pdf to_text identity-range.pdf]
+} -result {fi😀,ABCΑβ ,−Ω 32773 ABC}
+
+test read-6 {errors, cleanup, repeated reads and isolated scratch space} -body {
+    foreach f {cycle.pdf bad.pdf} {
+        if {[errorOf to_text -pages -data [bytes $f]] ne {TPDF INVALID}} {error $f}
+    }
+    for {set i 0} {$i<40} {incr i} {
+        if {[pdf to_text -data [bytes revision.pdf]] ne "Effective"} {error "wrong revision"}
+        errorOf metadata -data abc
+    }
+    set tmp $env(TMPDIR)
+    set env(TMPDIR) [file join $tmp missing]
+    try {set code [errorOf to_text -data abc]} finally {set env(TMPDIR) $tmp}
+    list $code [glob -nocomplain scratch/*] [errorOf metadata missing.pdf] [errorOf to_text -data abc]
+} -result {{TPDF IO} {} {TPDF IO} {TPDF INVALID}}
+
+test read-7 {encrypted PDFs are rejected without a password prompt} -constraints gs -body {
+    exec env -u LD_LIBRARY_PATH gs -q -dBATCH -dNOPAUSE -sDEVICE=pdfwrite \
+        -sOwnerPassword=owner -sUserPassword=secret -sOutputFile=encrypted.pdf revision.pdf
+    list [errorOf to_text encrypted.pdf] [errorOf metadata -data [bytes encrypted.pdf]] \
+        [errorOf merge {ops.pdf encrypted.pdf}]
+} -result {{TPDF ENCRYPTED} {TPDF ENCRYPTED} {TPDF ENCRYPTED}}
+
+test meta-1 {Unicode, timestamp, missing metadata and invalid modification date} -body {
+    set d [pdf metadata ops.pdf]
+    list [expr {$d eq [pdf metadata -data [bytes ops.pdf]]}] \
+        [lmap k {pages version author title created subject creator keywords} {dict get $d $k}] \
+        [dict exists $d modified] [dict exists [pdf metadata blank.pdf] author]
+} -result {1 {1 1.6 Test Αθ 1704164645 Report fixtures cost} 0 0}
+
+test write-1 {UTF-8, wrapping, tab expansion, long words and blank PDF} -body {
+    set s "Résumé, Αθήνα −€12.50\r\n\tok\n\n[string repeat é 800]"
+    set data [pdf from_text $s]
+    set text [pdf to_text -data $data]
+    list [string range $data 0 4] [string match "Résumé, Αθήνα −€12.50\n    ok\n*" $text] \
+        [regexp -all é $text] [dict get [pdf metadata -data [pdf from_text {}]] pages]
+} -result {%PDF- 1 802 1}
+
+test write-2 {automatic pagination and order} -body {
+    set data [pdf from_text [string repeat "line\n" 100]]
+    list [dict get [pdf metadata -data $data] pages] [regexp -all line [pdf to_text -data $data]]
+} -result {3 100}
+
+test write-3 {unsupported glyphs, NUL and unsupported calls} -body {
+    list [errorOf from_text "a\0b"] [errorOf from_text "😀"] [errorOf from_markdown "雪"] \
+        [errorOf to_text -pages -pages ops.pdf] [errorOf metadata -pages ops.pdf] \
+        [catch {pdf from_html "<b>"}] [catch {pdf to ops.pdf}]
+} -result {{TPDF TEXT} {TPDF GLYPH} {TPDF GLYPH} {TPDF OPTION} {TPDF OPTION} 1 1}
+
+test write-4 {Markdown formatting and no external resources} -body {
+    set md {# Status
+
+**Net** is *not* paid. Use `A-12`.
+
+3. First
+4. Second
+
+- café
+  - child
+
+> Quote
+
+---
+
+```tcl
+set x 42
+```
+
+[see](https://example.com) ![alt](file:///missing.png)
+
+<b>raw</b>}
+    set text [pdf to_text -data [pdf from_markdown $md]]
+    foreach s {Status {Net is not paid. Use A-12.} {3. First} {4. Second} {• café} {• child} \
+                   Quote {set x 42} {see (https://example.com) alt} {<b>raw</b>}} {
+        if {[string first $s $text]<0} {error "missing $s in $text"}
+    }
+    string first missing $text
+} -result -1
+
+test merge-1 {duplicates, order, errors and blank pages} -body {
+    set data [pdf merge {revision.pdf blank.pdf revision.pdf}]
+    list [dict get [pdf metadata -data $data] pages] [expr {[pdf to_text -data $data] eq "Effective\f\f\fEffective"}] \
+        [errorOf merge {}] [errorOf merge {revision.pdf missing.pdf}]
+} -result {4 1 {TPDF INPUT} {TPDF IO}}
+
+test merge-2 {independent reader verifies mixed sizes, rotation, text and images} -constraints poppler -body {
+    save text.pdf [pdf from_text "Αθήνα −€12.50"]
+    save merge.pdf [pdf merge {text.pdf ops.pdf mixed.pdf text.pdf}]
+    set info [exec pdfinfo -f 1 -l 6 merge.pdf]
+    set text [exec pdftotext -layout merge.pdf -]
+    list [regexp {Page\s+1 size:\s+595} $info] [regexp {Page\s+2 size:\s+432} $info] \
+        [regexp {Page\s+2 rot:\s+90} $info] [regexp -all {Αθήνα −€12.50} $text] \
+        [regexp {\s3\s+0\s+image} [exec pdfimages -list merge.pdf]]
+} -result {1 1 1 2 1}
+
+test limits-1 {stream, page, token, mapping, text, file and form budgets} -body {
+    foreach f {huge.pdf pages.pdf token.pdf map-limit.pdf overflow.pdf depth.pdf} {
+        if {[errorOf to_text -pages $f] ne {TPDF LIMIT}} {error $f}
+    }
+    list [errorOf merge [lrepeat 33 ops.pdf]] [errorOf merge [lrepeat 6 pages.pdf]] \
+        [errorOf from_text [string repeat x 4194305]] [errorOf from_text [string repeat "\n" 30000]] \
+        [errorOf metadata -data [binary format x33554433]]
+} -result [lrepeat 5 {TPDF LIMIT}]
+
+test limits-2 {aggregate input and bounded PDF output} -body {
+    set sources {}
+    for {set i 0} {$i<32} {incr i} {
+        file link -hard image$i.pdf almost.pdf
+        lappend sources image$i.pdf
+    }
+    set rc [catch {pdf merge $sources} msg opts]
+    if {!$rc || [dict get $opts -errorcode] ne {TPDF LIMIT} || ![string match "PDF output*" $msg]} {
+        error "output limit failed"
+    }
+    save big.pdf [pdf from_markdown {# Title
+
+*Style* and `code`}]
+    errorOf merge [lreplace $sources end end big.pdf]
+} -result {TPDF LIMIT}
+
+test read-8 {unsupported filter is local to the affected page} -body {
+    set p [pdf to_text -pages filter.pdf]
+    list [lmap d $p {dict get $d status}] [dict get [lindex $p 1] text] [errorOf to_text filter.pdf]
+} -result {{unsupported ok} Second {TPDF PARTIAL}}
+
+test safe-1 {no safe interpreter command} -body {
+    set child [interp create -safe]
+    try {
+        set library [lindex [lsearch -inline -index 1 [info loaded] Tpdf] 0]
+        if {$library eq ""} {error "missing tpdf module"}
+        list [catch {load $library Tpdf $child}] [$child eval {info commands ::tpdf::pdf}]
+    } finally {interp delete $child}
+} -result {1 {}}
+
+set failed $::tcltest::numTests(Failed)
+cd $here
+::tcltest::removeDirectory $root
+::tcltest::cleanupTests
+exit [expr {$failed != 0}]

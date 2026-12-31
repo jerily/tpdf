@@ -1,0 +1,2 @@
+if {![package vsatisfies [package provide Tcl] 9.1]} {return}
+package ifneeded tpdf @PROJECT_VERSION@ [list load [file join $dir tpdf@CMAKE_SHARED_MODULE_SUFFIX@] Tpdf]
