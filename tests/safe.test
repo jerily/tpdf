@@ -1,0 +1,74 @@
+set build [lindex $argv 0]
+set argv {}
+package require tcltest 2
+namespace import ::tcltest::test
+set dir $build
+source [file join $dir pkgIndex.tcl]
+package require -exact tpdf::safe 0.1.1
+interp alias {} pdf {} ::tpdf::safe::pdf
+
+test safe-alias {only the worker loads the native package} -body {
+    set child [interp create -safe]
+    try {
+        interp alias $child pdf {} ::tpdf::safe::pdf
+        set result [$child eval {
+            set bytes [pdf from_markdown "# Report\n\n**Αθήνα**"]
+            set page [lindex [pdf to_text -pages -data $bytes] 0]
+            list [dict get $page text] [dict get $page status] [dict get [pdf metadata -data $bytes] pages] \
+                [info commands ::tpdf::pdf]
+        }]
+        lappend result [package provide tpdf]
+    } finally {interp delete $child}
+} -result [list "Report\nΑθήνα" ok 1 {} {}]
+
+test safe-text {round trip through the guarded worker} -body {
+    pdf to_text -data [pdf from_text {Safe text}]
+} -result {Safe text}
+
+test safe-options {no paths, alternate option order, merge, or malformed input} -body {
+    set result {}
+    foreach call {{to_text file.pdf} {metadata file.pdf} {merge {file.pdf}}
+        {to_text -pages x} {to_text -data -pages x} {to_text -d x} {from_text a b}
+        {to_text -data x extra} {metadata -data not-a-document} {metadata -data %PDF-1.7}} {
+        catch {pdf {*}$call} message options
+        lappend result [dict get $options -errorcode]
+    }
+    lsort -unique $result
+} -result {{TPDF INVALID}}
+
+test safe-limits {input byte limits and page cap} -body {
+    set result {}
+    foreach value [list [list from_text [string repeat é 131073]] \
+        [list metadata -data [string repeat x 4194305]] \
+        [list from_text [string repeat "line\n" 6000]]] {
+        catch {pdf {*}$value} message options
+        lappend result [dict get $options -errorcode]
+    }
+    lsort -unique $result
+} -result {{TPDF LIMIT}}
+
+test worker-isolation {worker can open scratch files but cannot read its own source} -setup {
+    set script [::tcltest::makeFile {
+        set source [file normalize [info script]]
+        load [lindex $argv 0] Tpdfworker
+        set fd [open scratch {WRONLY CREAT EXCL}]
+        puts $fd scratch
+        close $fd
+        set fd [open scratch r]
+        puts [list [gets $fd] [catch {open $source rb}]]
+        close $fd
+    } pdf-isolation.tcl]
+} -body {
+    exec [info nameofexecutable] $script [file join $build tpdf[info sharedlibextension]]
+} -cleanup {
+    ::tcltest::removeFile $script
+} -result {scratch 1}
+
+test worker-disabled {no in-process fallback} -body {
+    catch {::tpdf::safe::convert /missing-worker from_text hello} message options
+    list [dict get $options -errorcode] $message
+} -result {{TPDF UNAVAILABLE} {PDF conversion is unavailable.}}
+
+set failures $::tcltest::numTests(Failed)
+::tcltest::cleanupTests
+exit [expr {$failures != 0}]

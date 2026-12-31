@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(tpdf VERSION 0.1.0 LANGUAGES C)
+project(tpdf VERSION 0.1.1 LANGUAGES C)
 include(CTest)
 include(GNUInstallDirs)
 find_path(TCL_INCLUDE_PATH tcl.h PATH_SUFFIXES tcl9.1 tcl REQUIRED)
@@ -22,7 +22,7 @@ add_custom_command(OUTPUT fonts.inc encodings.inc
     DEPENDS tools/tables.py ${font_files} VERBATIM)
 add_library(tpdf MODULE
     fonts.inc encodings.inc
-    src/tpdf.c src/lex.c src/fonts.c src/extract.c
+    src/tpdf.c src/pdfguard.c src/lex.c src/fonts.c src/extract.c
     src/layout.c src/markdown.c)
 target_compile_features(tpdf PRIVATE c_std_11)
 target_compile_definitions(tpdf PRIVATE USE_TCL_STUBS TPDF_VERSION="${PROJECT_VERSION}")
@@ -37,11 +37,18 @@ endif()
 target_compile_options(tpdf PRIVATE -Wall -Wextra -Wpedantic)
 set(package_dir "${CMAKE_INSTALL_LIBDIR}/tpdf${PROJECT_VERSION}")
 configure_file(pkgIndex.tcl.in pkgIndex.tcl @ONLY)
+configure_file(library/safe.tcl safe.tcl COPYONLY)
+configure_file(library/worker.tcl worker.tcl COPYONLY)
 install(TARGETS tpdf LIBRARY DESTINATION "${package_dir}")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/pkgIndex.tcl" README.md
+    library/safe.tcl library/worker.tcl
     LICENSE CMARK-GFM-LICENSE.txt fonts/OFL.txt DESTINATION "${package_dir}")
 if(BUILD_TESTING)
     find_program(TCL_TCLSH NAMES tclsh9.1 REQUIRED)
     add_test(NAME tpdf COMMAND "${TCL_TCLSH}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/pdf.test"
         "$<TARGET_FILE:tpdf>" "${Python3_EXECUTABLE}")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|aarch64)$")
+        add_test(NAME tpdf-safe COMMAND "${TCL_TCLSH}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/safe.test"
+            "${CMAKE_CURRENT_BINARY_DIR}")
+    endif()
 endif()

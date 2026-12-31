@@ -28,3 +28,4 @@ bool fail(Job *j, const char *code, const char *message);
 pdfio_file_t *createOutput(Job *j);
 bool extract(Job *j, pdfio_file_t *pdf, bool pages);
 bool generate(Job *j, Tcl_Obj *source, bool markdown);
+int tpdf_guard(void);

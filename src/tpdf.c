@@ -260,3 +260,9 @@ DLLEXPORT int Tpdf_Init(Tcl_Interp *ip) {
     Tcl_CreateObjCommand2(ip, "::tpdf::pdf", command, NULL, NULL);
     return TCL_OK;
 }
+
+/* Only the dedicated worker loads this entry point. Never restrict the host. */
+DLLEXPORT int Tpdfworker_Init(Tcl_Interp *ip) {
+    if (Tpdf_Init(ip) != TCL_OK) return TCL_ERROR;
+    return tpdf_guard() ? TCL_ERROR : TCL_OK;
+}

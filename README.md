@@ -7,7 +7,7 @@ A Tcl 9.1 extension for extracting text from digital PDFs, inspecting document p
 With the public ttrek registry configured, run the following command in your project.
 
 ```sh
-ttrek install tpdf@0.1.0
+ttrek install tpdf@0.1.1
 ```
 
 ## Build and test
@@ -111,7 +111,31 @@ Inspect `-errorcode` from Tcl `catch` or use `try ... trap {TPDF PARTIAL}`. Docu
 | One decoded token | 1 MiB |
 | Unicode mappings | 262,144 |
 
-PDFio can allocate memory while opening the file, before the extension can enforce its limits. Process untrusted uploads in a separate worker with memory and time limits. Treat extracted content as untrusted document data. No safe interpreter alias or hosted file integration is included.
+PDFio can allocate memory while opening the file, before the extension can enforce its limits. Use the worker below for untrusted uploads. Treat extracted content as untrusted document data.
+
+## Safe interpreter API
+
+In a trusted Tcl 9.1 shell, load the dispatcher and alias only its byte-oriented command. The native `::tpdf::pdf` command stays out of the child.
+
+```tcl
+package require tpdf::safe 0.1.1
+set child [interp create -safe]
+try {
+    interp alias $child pdf {} ::tpdf::safe::pdf
+    puts [$child eval {
+        set bytes [pdf from_markdown {# Weekly report}]
+        pdf to_text -data $bytes
+    }]
+} finally {
+    interp delete $child
+}
+```
+
+The alias accepts `pdf from_text $text`, `pdf from_markdown $markdown`, `pdf metadata -data $bytes` and `pdf to_text ?-pages? -data $bytes`. Filenames and merging are unavailable. The embedding application controls how many calls a client can make.
+
+Each call uses a separate process. The dispatcher launches the current Tcl shell, using the matching `bin` launcher for a `libexec` installation. It sends input through a pipe after the worker applies its restrictions. The worker needs Linux on x86-64 or arm64, Linux headers with Landlock support at build time, Landlock, seccomp, `close_range` and writable scratch space under `/tmp`. The process limits are 128 MiB of address space, two CPU seconds and three seconds of elapsed time. At most four workers run concurrently per user ID.
+
+The safe API accepts up to 64 pages, 4 MiB of PDF bytes in either direction and 256 KiB of UTF-8 source. Extracted text and metadata are limited to 512 KiB, with up to 1 MiB for the serialized page list. Catch `TPDF LIMIT` for exceeded data limits, `TPDF INVALID` for invalid or unsupported input, `TPDF BUSY` for full worker slots and `TPDF UNAVAILABLE` if isolation fails or the worker exits unexpectedly. There is no in-process fallback.
 
 ## License
 
