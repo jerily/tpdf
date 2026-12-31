@@ -125,11 +125,11 @@ static long long milliseconds(void) {
 int tpdf_guard(void) {
     char dir[] = "/tmp/pdf-worker-XXXXXX";
     pid_t caller = getppid();
-    long long deadline = milliseconds() + 3000;
+    long long deadline = milliseconds() + 6000;
     reserve_slot();
     if (limit(RLIMIT_CORE, 0) ||
-        limit(RLIMIT_AS, 128 * 1024 * 1024) || limit(RLIMIT_CPU, 2) ||
-        limit(RLIMIT_FSIZE, 4 * 1024 * 1024) || !mkdtemp(dir)) _exit(1);
+        limit(RLIMIT_AS, 256 * 1024 * 1024) || limit(RLIMIT_CPU, 4) ||
+        limit(RLIMIT_FSIZE, 8 * 1024 * 1024) || !mkdtemp(dir)) _exit(1);
 
     pid_t supervisor = getpid();
     pid_t child = fork();

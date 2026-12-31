@@ -4,7 +4,7 @@ package require tcltest 2
 namespace import ::tcltest::test
 set dir $build
 source [file join $dir pkgIndex.tcl]
-package require -exact tpdf::safe 0.1.1
+package require -exact tpdf::safe 0.1.2
 interp alias {} pdf {} ::tpdf::safe::pdf
 
 test safe-alias {only the worker loads the native package} -body {
@@ -38,14 +38,21 @@ test safe-options {no paths, alternate option order, merge, or malformed input} 
 
 test safe-limits {input byte limits and page cap} -body {
     set result {}
-    foreach value [list [list from_text [string repeat é 131073]] \
-        [list metadata -data [string repeat x 4194305]] \
-        [list from_text [string repeat "line\n" 6000]]] {
+    foreach value [list [list from_text [string repeat é 262145]] \
+        [list metadata -data [string repeat x 8388609]] \
+        [list from_text [string repeat "line\n" 12000]]] {
         catch {pdf {*}$value} message options
         lappend result [dict get $options -errorcode]
     }
     lsort -unique $result
 } -result {{TPDF LIMIT}}
+
+test safe-expanded {source and page counts above the old limits} -body {
+    set bytes [pdf from_text [string repeat "line\n" 5000]]
+    set pages [dict get [pdf metadata -data $bytes] pages]
+    set source [string repeat " " 524288]
+    list [expr {$pages > 64 && $pages <= 128}] [dict get [pdf metadata -data [pdf from_text $source]] pages]
+} -result {1 1}
 
 test worker-isolation {worker can open scratch files but cannot read its own source} -setup {
     set script [::tcltest::makeFile {

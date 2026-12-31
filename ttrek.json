@@ -1,6 +1,6 @@
 {
   "name": "tpdf",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "license": "MIT",
   "url": "https://github.com/jerily/tpdf",
   "description": "Extract text, read metadata, merge pages and generate PDFs from text or Markdown in Tcl.",

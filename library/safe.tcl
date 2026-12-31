@@ -36,7 +36,7 @@ proc ::tpdf::safe::check_size {size limit} {
 proc ::tpdf::safe::exchange {executable mode bytes limit} {
     variable directory
     set worker [file join $directory worker.tcl]
-    set deadline [expr {[::clock clicks -milliseconds] + 3000}]
+    set deadline [expr {[::clock clicks -milliseconds] + 6000}]
     set channel [open [list | $executable $worker $mode 2>/dev/null] r+]
     try {
         fconfigure $channel -translation binary -blocking 0 -buffering none
@@ -77,18 +77,18 @@ proc ::tpdf::safe::exchange {executable mode bytes limit} {
 proc ::tpdf::safe::convert {executable mode value} {
     set writing [expr {$mode in {from_text from_markdown}}]
     if {$writing} {
-        check_size [string length $value] 262144
+        check_size [string length $value] 524288
         if {[catch {encoding convertto -profile strict utf-8 $value} bytes]} {
             throw {TPDF INVALID} "Invalid PDF source text."
         }
-        check_size [string length $bytes] 262144
+        check_size [string length $bytes] 524288
     } else {
-        check_size [string length $value] 4194304
+        check_size [string length $value] 8388608
         if {[regexp {[^\u0000-\u00ff]} $value]} {throw {TPDF INVALID} "Expected PDF bytes."}
         set bytes [binary format a* $value]
     }
     try {
-        lassign [exchange $executable $mode $bytes [expr {$writing ? 4194304 : 1048576}]] status result
+        lassign [exchange $executable $mode $bytes [expr {$writing ? 8388608 : 2097152}]] status result
         switch -exact -- $status {
             200 {}
             413 {throw {TPDF LIMIT} "PDF conversion limit exceeded."}
@@ -104,7 +104,7 @@ proc ::tpdf::safe::convert {executable mode value} {
         }
         set value [encoding convertfrom -profile strict utf-8 $result]
         if {$mode eq "pages"} {
-            check_size [llength $value] 64
+            check_size [llength $value] 128
             set number 0
             set total 0
             foreach page $value {
@@ -112,12 +112,12 @@ proc ::tpdf::safe::convert {executable mode value} {
                     [dict get $page page] ne [incr number] ||
                     [dict get $page status] ni {ok no_text partial unsupported}} {error "Invalid PDF page"}
                 llength [dict get $page warnings]
-                check_size [incr total [string length [encoding convertto utf-8 [dict get $page text]]]] 524288
+                check_size [incr total [string length [encoding convertto utf-8 [dict get $page text]]]] 1048576
             }
         } else {
-            check_size [string length $result] 524288
+            check_size [string length $result] 1048576
             if {$mode eq "metadata" && (![string is integer -strict [dict get $value pages]] ||
-                [dict get $value pages] < 0 || [dict get $value pages] > 64 ||
+                [dict get $value pages] < 0 || [dict get $value pages] > 128 ||
                 ![dict exists $value version])} {error "Invalid PDF metadata"}
         }
         return $value
@@ -128,4 +128,4 @@ proc ::tpdf::safe::convert {executable mode value} {
     }
 }
 
-package provide tpdf::safe 0.1.1
+package provide tpdf::safe 0.1.2

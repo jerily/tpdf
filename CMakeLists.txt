@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(tpdf VERSION 0.1.1 LANGUAGES C)
+project(tpdf VERSION 0.1.2 LANGUAGES C)
 include(CTest)
 include(GNUInstallDirs)
 find_path(TCL_INCLUDE_PATH tcl.h PATH_SUFFIXES tcl9.1 tcl REQUIRED)
